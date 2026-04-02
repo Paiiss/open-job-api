@@ -6,6 +6,14 @@ function errorHandler(err, req, res, next) {
     });
   }
 
+  // Multer validation errors
+  if (err && err.code === "LIMIT_FILE_SIZE") {
+    return res.status(400).json({
+      status: "failed",
+      message: "File size exceeds the maximum limit of 5MB",
+    });
+  }
+
   const statusCode = err.statusCode || 500;
   return res.status(statusCode).json({
     status: "failed",
