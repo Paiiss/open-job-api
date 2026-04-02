@@ -62,6 +62,11 @@ const applicationSchema = Joi.object({
   note: Joi.string().allow("").optional(),
 });
 
+const userUpdateSchema = Joi.object({
+  name: Joi.string().min(3).optional(),
+  email: Joi.string().email().optional(),
+}).min(1);
+
 module.exports = {
   registerSchema,
   loginSchema,
@@ -72,4 +77,5 @@ module.exports = {
   jobSchema,
   jobUpdateSchema,
   applicationSchema,
+  userUpdateSchema,
 };

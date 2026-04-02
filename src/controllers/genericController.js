@@ -1,6 +1,13 @@
 const pool = require("../config/db");
 const HttpError = require("../utils/httpError");
 const { serializeValue } = require("../utils/serializer");
+const {
+  getJsonFromCache,
+  setJsonToCache,
+  invalidateCompany,
+  invalidateApplication,
+} = require("../services/cache");
+const { companyDetailKey, applicationDetailKey } = require("../services/cacheKeys");
 
 function parseId(req) {
   const raw =
@@ -27,9 +34,35 @@ function makeCrud({ table, createFields, updateFields, listKey }) {
       try {
         const id = parseId(req);
         if (id === null) return next(new HttpError(404, `${table} not found`));
+
+        // Advanced caching requirement:
+        // - GET /companies/:id
+        // - GET /applications/:id
+        if (table === "companies" || table === "applications") {
+          const key = table === "companies" ? companyDetailKey(id) : applicationDetailKey(id);
+
+          const cached = await getJsonFromCache(key);
+          if (cached) {
+            res.set("X-Data-Source", "cache");
+            return res.json(cached);
+          }
+        }
+
         const result = await pool.query(`SELECT * FROM ${table} WHERE id = $1`, [id]);
         if (!result.rowCount) return next(new HttpError(404, `${table} not found`));
-        return res.json({ status: "success", data: serializeValue(result.rows[0]) });
+
+        const response = {
+          status: "success",
+          data: serializeValue(result.rows[0]),
+        };
+
+        if (table === "companies" || table === "applications") {
+          res.set("X-Data-Source", "database");
+          const key = table === "companies" ? companyDetailKey(id) : applicationDetailKey(id);
+          setJsonToCache(key, response).catch(() => {});
+        }
+
+        return res.json(response);
       } catch (error) {
         return next(error);
       }
@@ -43,7 +76,20 @@ function makeCrud({ table, createFields, updateFields, listKey }) {
           `INSERT INTO ${table} (${cols}) VALUES (${vals}) RETURNING *`,
           params,
         );
-        return res.status(201).json({ status: "success", data: serializeValue(result.rows[0]) });
+        const row = result.rows[0];
+
+        // Cache invalidation rules
+        if (table === "companies") {
+          invalidateCompany(row.id).catch(() => {});
+        }
+        if (table === "applications") {
+          invalidateApplication(row.id, row.user_id, row.job_id).catch(() => {});
+        }
+
+        return res.status(201).json({
+          status: "success",
+          data: serializeValue(row),
+        });
       } catch (error) {
         return next(error);
       }
@@ -63,10 +109,20 @@ function makeCrud({ table, createFields, updateFields, listKey }) {
           params,
         );
         if (!result.rowCount) return next(new HttpError(404, `${table} not found`));
+        const updated = result.rows[0];
+
+        // Cache invalidation rules
+        if (table === "companies") {
+          invalidateCompany(updated.id).catch(() => {});
+        }
+        if (table === "applications") {
+          invalidateApplication(updated.id, updated.user_id, updated.job_id).catch(() => {});
+        }
+
         return res.json({
           status: "success",
           message: "Updated",
-          data: serializeValue(result.rows[0]),
+          data: serializeValue(updated),
         });
       } catch (error) {
         return next(error);
@@ -76,8 +132,23 @@ function makeCrud({ table, createFields, updateFields, listKey }) {
       try {
         const id = parseId(req);
         if (id === null) return next(new HttpError(404, `${table} not found`));
-        const result = await pool.query(`DELETE FROM ${table} WHERE id = $1 RETURNING id`, [id]);
+
+        const returning = table === "applications" || table === "companies" ? "*" : "id";
+        const result = await pool.query(
+          `DELETE FROM ${table} WHERE id = $1 RETURNING ${returning}`,
+          [id],
+        );
         if (!result.rowCount) return next(new HttpError(404, `${table} not found`));
+
+        const row = result.rows[0];
+
+        if (table === "companies") {
+          invalidateCompany(row.id).catch(() => {});
+        }
+        if (table === "applications") {
+          invalidateApplication(row.id, row.user_id, row.job_id).catch(() => {});
+        }
+
         return res.json({ status: "success", message: "Deleted" });
       } catch (error) {
         return next(error);
