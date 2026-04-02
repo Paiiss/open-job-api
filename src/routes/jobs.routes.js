@@ -22,6 +22,7 @@ const jobs = makeCrud({
     "location",
     "salary_min",
     "salary_max",
+    "owner_id",
   ],
   updateFields: [
     "title",
@@ -40,7 +41,11 @@ router.get("/jobs/company/:companyId", jobsByCompany);
 router.get("/jobs/category/:categoryId", jobsByCategory);
 router.get("/jobs/:id", jobs.detail);
 
-router.post("/jobs", auth, validate(jobSchema), jobs.create);
+router.post("/jobs", auth, validate(jobSchema), async (req, res, next) => {
+  // owner_id diisi dari user yang sedang login (tidak dikirim dari client)
+  req.body.owner_id = req.auth.id;
+  return jobs.create(req, res, next);
+});
 router.put("/jobs/:id", auth, validate(jobUpdateSchema), jobs.update);
 router.delete("/jobs/:id", auth, jobs.remove);
 
